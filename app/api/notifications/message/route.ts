@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
 
     const message = messageSnap.data() ?? {};
     if (message.sender_id !== uid) return json(403, { error: "Not allowed to notify for this message" });
-    if (message.system === true || message.sent_to_fcm === true) return json(200, { ok: true, skipped: true });
+    if (message.system === true || message.is_silent === true || message.sent_to_fcm === true) return json(200, { ok: true, skipped: true });
 
     const chat = chatSnap.data() ?? {};
     const participants: string[] = Array.isArray(chat.participants) ? chat.participants.filter((v: unknown): v is string => typeof v === "string") : [];
@@ -84,7 +84,7 @@ export async function POST(request: NextRequest) {
       : rawText.slice(0, 120) || "Sent a message";
 
     let sent = 0;
-    const tokens: string[] = [];
+    const tokenOwners: Array<{ token: string; recipientId: string }> = [];
     for (const recipientId of recipients) {
       const [userSnap, devicesSnap] = await Promise.all([
         db.collection("users").doc(recipientId).get(),
@@ -100,13 +100,14 @@ export async function POST(request: NextRequest) {
       if (chatType === "channel" && settings.channel_notifications === false) continue;
       devicesSnap.forEach((device) => {
         const token = device.data().token;
-        if (typeof token === "string" && token.length > 20) tokens.push(token);
+        if (typeof token === "string" && token.length > 20) tokenOwners.push({ token, recipientId });
       });
     }
 
     try {
-      for (let i = 0; i < tokens.length; i += 500) {
-        const batch = tokens.slice(i, i + 500);
+      for (let i = 0; i < tokenOwners.length; i += 500) {
+        const owners = tokenOwners.slice(i, i + 500);
+        const batch = owners.map((entry) => entry.token);
         if (!batch.length) continue;
         const title = chatType === "direct" ? senderName : chatName;
         const notificationBody = chatType === "group" ? senderName + ": " + text : text;
@@ -133,10 +134,11 @@ export async function POST(request: NextRequest) {
         const removals: Promise<unknown>[] = [];
         result.responses.forEach((response, index) => {
           if (!response.success && response.error && invalidCodes.has(response.error.code)) {
-            // Device-token cleanup is performed by exact token document ID.
-            for (const recipientId of recipients) {
-              removals.push(db.collection("users").doc(recipientId).collection("devices").doc(batch[index]).delete().catch(() => undefined));
-            }
+            const owner = owners[index];
+            removals.push(
+              db.collection("users").doc(owner.recipientId)
+                .collection("devices").doc(owner.token).delete().catch(() => undefined)
+            );
           }
         });
         await Promise.all(removals);
