@@ -63,7 +63,7 @@ export default function ChatWorkspace({ chatId }: { chatId?: string }) {
         id: messageRef.id, chat_id: active.id, sender_id: user.uid,
         text, content: text, type: "text", media_type: "text",
         is_read: false, read_by: [user.uid], delivered_to: [user.uid],
-        sent_to_fcm: false, created_at: serverTimestamp(),
+        sent_to_fcm: false, notification_api_requested: true, created_at: serverTimestamp(),
       });
       await updateDoc(doc(db, "chats", active.id), {
         last_message: text, last_message_at: serverTimestamp(), last_message_sender_id: user.uid,
