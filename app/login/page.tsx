@@ -1,0 +1,2 @@
+import AuthForm from "@/components/AuthForm";
+export default function Login(){return <main className="auth-page"><a className="brand" href="/">◈ Luma</a><section className="auth-card"><p className="eyebrow">Welcome back</p><h1>Sign in to Luma</h1><p className="muted">Continue to your conversations.</p><AuthForm mode="login"/><p className="auth-foot">New to Luma? <a href="/register">Create an account</a></p></section></main>}
