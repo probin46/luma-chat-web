@@ -47,6 +47,11 @@ async function googleAccessToken(serviceAccount: {
   return data.access_token as string;
 }
 
+export async function GET() {
+  const configured = Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON);
+  return json(200, { ready: configured });
+}
+
 export async function POST(request: NextRequest) {
   try {
     const authorization = request.headers.get("authorization") ?? "";
