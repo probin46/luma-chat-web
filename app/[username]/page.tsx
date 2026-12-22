@@ -18,7 +18,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
         {profile.username && <p className="profile-handle">@{profile.username}</p>}
         {profile.bio && <p className="muted profile-bio">{profile.bio}</p>}
         <a className="primary wide link-button" href={"/login?next=" + encodeURIComponent("/user/" + profile.id)}>Sign in to connect</a>
-        <a className="secondary wide link-button" href={"aurachat://user/" + encodeURIComponent(profile.id)}>Open in Luma Chat app</a>
+        <a className="secondary wide link-button" href={"luma://invite/user/" + encodeURIComponent(profile.id)}>Open in Luma Chat app</a>
       </> : <>
         <h1>Profile unavailable</h1>
         <p className="muted">This username does not exist or is no longer available.</p>
