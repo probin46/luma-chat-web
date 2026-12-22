@@ -126,6 +126,12 @@ export async function POST(request: NextRequest) {
       return true;
     });
     if (!linked) return json(409, { error: "This purchase is already linked to another Luma account" });
+    const authUser = await auth.getUser(uid);
+    await auth.setCustomUserClaims(uid, {
+      ...(authUser.customClaims ?? {}),
+      luma_premium: true,
+      luma_premium_expires_at: Math.floor(expiryDate.getTime() / 1000),
+    });
     return json(200, { verified: true, productId, expiresAt: expiryDate.toISOString() });
   } catch (error) {
     console.error("Premium purchase verification failed", error);
