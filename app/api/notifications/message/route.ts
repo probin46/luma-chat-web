@@ -19,7 +19,7 @@ const timestampMs = (value: unknown): number => {
 };
 
 export async function POST(request: NextRequest) {
-  let messageRef: any;
+  let markMessage: (patch: Record<string, unknown>) => Promise<unknown> = async () => undefined;
   try {
     const authorization = request.headers.get("authorization") ?? "";
     const match = authorization.match(/^Bearer\\s+(.+)$/i);
@@ -53,7 +53,8 @@ export async function POST(request: NextRequest) {
     if (!allowed) return json(429, { error: "Too many notification requests" });
 
     const chatRef = db.collection("chats").doc(chatId);
-    messageRef = chatRef.collection("messages").doc(messageId);
+    const messageRef = chatRef.collection("messages").doc(messageId);
+    markMessage = (patch) => messageRef.update(patch);
     const [chatSnap, messageSnap] = await Promise.all([chatRef.get(), messageRef.get()]);
     if (!chatSnap.exists || !messageSnap.exists) return json(404, { error: "Message not found" });
 
@@ -77,13 +78,13 @@ export async function POST(request: NextRequest) {
     if (!recipients.length) return json(200, { ok: true, sent: 0 });
 
     const claimed = await db.runTransaction(async (tx) => {
-      const snap = await tx.get(messageRef!);
+      const snap = await tx.get(messageRef);
       if (!snap.exists) return false;
       const data = snap.data() ?? {};
       if (data.sent_to_fcm === true) return false;
       const claimedAt = timestampMs(data.notification_claimed_at);
       if (data.notification_status === "sending" && Date.now() - claimedAt < 30_000) return false;
-      tx.update(messageRef!, { notification_status: "sending", notification_claimed_at: Timestamp.now() });
+      tx.update(messageRef, { notification_status: "sending", notification_claimed_at: Timestamp.now() });
       return true;
     });
     if (!claimed) return json(200, { ok: true, skipped: true });
@@ -167,7 +168,7 @@ export async function POST(request: NextRequest) {
       })).filter((group) => group.tokens.length > 0);
 
       if (!uniqueGroups.length) {
-        await messageRef!.update({
+        await markMessage({
           sent_to_fcm: true,
           notification_status: "skipped_no_eligible_recipients",
           notification_sent_at: FieldValue.serverTimestamp(),
@@ -242,7 +243,7 @@ export async function POST(request: NextRequest) {
       });
       return json(200, { ok: true, sent });
     } catch (error) {
-      await messageRef!.update({
+      await markMessage({
         notification_status: "failed",
         notification_error: "fcm_send_failed",
       }).catch(() => undefined);
