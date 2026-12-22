@@ -1,1 +1,29 @@
-export default async function ProfilePage({params}:{params:Promise<{username:string}>}){const {username}=await params;return <main className="auth-page"><section className="auth-card"><p className="eyebrow">Luma profile</p><h1>@{decodeURIComponent(username)}</h1><p className="muted">Sign in to Luma to view this profile and start a conversation.</p><a className="primary wide link-button" href="/login">Open Luma</a></section></main>}
+import { getPublicProfileByUsername } from "@/lib/share-links";
+
+export const dynamic = "force-dynamic";
+
+export default async function ProfilePage({ params }: { params: Promise<{ username: string }> }) {
+  const { username } = await params;
+  const profile = await getPublicProfileByUsername(decodeURIComponent(username));
+
+  return <main className="auth-page">
+    <a className="brand" href="/">◈ Luma</a>
+    <section className="auth-card invite-card">
+      <p className="eyebrow">Luma public profile</p>
+      {profile ? <>
+        <div className="share-avatar">
+          {profile.avatarUrl ? <img src={profile.avatarUrl} alt="" /> : <span>{profile.displayName.slice(0, 1).toUpperCase()}</span>}
+        </div>
+        <h1>{profile.displayName}</h1>
+        {profile.username && <p className="profile-handle">@{profile.username}</p>}
+        {profile.bio && <p className="muted profile-bio">{profile.bio}</p>}
+        <a className="primary wide link-button" href={"/login?next=" + encodeURIComponent("/user/" + profile.id)}>Sign in to connect</a>
+        <a className="secondary wide link-button" href={"aurachat://user/" + encodeURIComponent(profile.id)}>Open in Luma Chat app</a>
+      </> : <>
+        <h1>Profile unavailable</h1>
+        <p className="muted">This username does not exist or is no longer available.</p>
+        <a className="primary wide link-button" href="/">Open Luma</a>
+      </>}
+    </section>
+  </main>;
+}
