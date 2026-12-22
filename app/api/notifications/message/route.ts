@@ -235,7 +235,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      await messageRef!.update({
+      await markMessage({
         sent_to_fcm: true,
         notification_status: "sent",
         notification_sent_at: FieldValue.serverTimestamp(),
