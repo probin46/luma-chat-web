@@ -47,7 +47,7 @@ export default function JoinInviteButton({ code, type }: { code: string; type: "
     <button className="primary wide" onClick={join} disabled={!authReady || busy}>
       {!authReady ? "Loading…" : busy ? "Joining…" : user ? "Join " + (type === "group" ? "group" : "channel") : "Sign in to join"}
     </button>
-    <a className="secondary wide link-button" href={"aurachat://" + type + "/" + encodeURIComponent(code)}>Open in Luma Chat app</a>
+    <a className="secondary wide link-button" href={"luma://invite/" + type + "/" + encodeURIComponent(code)}>Open in Luma Chat app</a>
     {error && <p className="error" role="alert">{error}</p>}
   </div>;
 }
