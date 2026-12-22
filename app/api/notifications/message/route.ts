@@ -7,10 +7,22 @@ export const dynamic = "force-dynamic";
 const json = (status: number, body: Record<string, unknown>) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
+const asStringList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+const timestampMs = (value: unknown): number => {
+  if (!value || typeof value !== "object") return 0;
+  const candidate = value as { toMillis?: () => number; toDate?: () => Date };
+  if (typeof candidate.toMillis === "function") return candidate.toMillis();
+  if (typeof candidate.toDate === "function") return candidate.toDate().getTime();
+  return 0;
+};
+
 export async function POST(request: NextRequest) {
+  let messageRef: FirebaseFirestore.DocumentReference | undefined;
   try {
     const authorization = request.headers.get("authorization") ?? "";
-    const match = authorization.match(/^Bearer\s+(.+)$/i);
+    const match = authorization.match(/^Bearer\\s+(.+)$/i);
     if (!match) return json(401, { error: "Authentication required" });
 
     const { auth, db, messaging, FieldValue, Timestamp } = getAdmin();
@@ -31,21 +43,23 @@ export async function POST(request: NextRequest) {
       const windowStart = Number(data.window_start ?? 0);
       const count = windowStart > now - 60_000 ? Number(data.count ?? 0) : 0;
       if (count >= 60) return false;
-      tx.set(rateRef, { window_start: count === 0 ? now : windowStart, count: count + 1, updated_at: FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(rateRef, {
+        window_start: count === 0 ? now : windowStart,
+        count: count + 1,
+        updated_at: FieldValue.serverTimestamp(),
+      }, { merge: true });
       return true;
     });
     if (!allowed) return json(429, { error: "Too many notification requests" });
 
     const chatRef = db.collection("chats").doc(chatId);
-    const messageRef = chatRef.collection("messages").doc(messageId);
+    messageRef = chatRef.collection("messages").doc(messageId);
     const [chatSnap, messageSnap] = await Promise.all([chatRef.get(), messageRef.get()]);
     if (!chatSnap.exists || !messageSnap.exists) return json(404, { error: "Message not found" });
 
     const chat = chatSnap.data() ?? {};
     const message = messageSnap.data() ?? {};
-    const participants = Array.isArray(chat.participants)
-      ? chat.participants.filter((v: unknown): v is string => typeof v === "string")
-      : [];
+    const participants = asStringList(chat.participants);
     if (!participants.includes(uid) || message.sender_id !== uid) {
       return json(403, { error: "Not allowed to notify for this message" });
     }
@@ -56,17 +70,20 @@ export async function POST(request: NextRequest) {
       return json(200, { ok: true, skipped: true });
     }
 
+    const chatType = String(chat.type || "private").toLowerCase();
+    const isGroup = chatType === "group";
+    const isChannel = chatType === "channel";
     const recipients = [...new Set(participants)].filter((id) => id !== uid);
     if (!recipients.length) return json(200, { ok: true, sent: 0 });
 
     const claimed = await db.runTransaction(async (tx) => {
-      const snap = await tx.get(messageRef);
+      const snap = await tx.get(messageRef!);
       if (!snap.exists) return false;
       const data = snap.data() ?? {};
       if (data.sent_to_fcm === true) return false;
-      const claimedAt = data.notification_claimed_at?.toMillis?.() ?? 0;
-      if (data.notification_status === "sending" && Date.now() - claimedAt < 120_000) return false;
-      tx.update(messageRef, { notification_status: "sending", notification_claimed_at: Timestamp.now() });
+      const claimedAt = timestampMs(data.notification_claimed_at);
+      if (data.notification_status === "sending" && Date.now() - claimedAt < 30_000) return false;
+      tx.update(messageRef!, { notification_status: "sending", notification_claimed_at: Timestamp.now() });
       return true;
     });
     if (!claimed) return json(200, { ok: true, skipped: true });
@@ -76,7 +93,6 @@ export async function POST(request: NextRequest) {
       const sender = senderSnap.data() ?? {};
       const senderName = String(message.sender_name || sender.username || sender.display_name || "Someone").slice(0, 80);
       const senderAvatar = String(message.sender_avatar || sender.avatar_url || "");
-      const chatType = String(chat.type || "private").toLowerCase();
       const chatName = String(chat.name || "Luma Chat").slice(0, 100);
       const rawText = String(message.text || message.content || "");
       const preview = type === "image" ? "📷 Photo"
@@ -86,77 +102,150 @@ export async function POST(request: NextRequest) {
         : ["location", "live_location"].includes(type) ? "📍 Location"
         : type === "sticker" ? "Sticker"
         : rawText.slice(0, 120) || "Sent a message";
-      const isGroup = chatType === "group";
-      const isChannel = chatType === "channel";
       const title = isGroup || isChannel ? chatName : senderName;
       const notificationBody = isGroup ? senderName + ": " + preview : preview;
 
-      const tokens: Array<{ token: string; recipientId: string; deviceId?: string }> = [];
-      for (const recipientId of recipients) {
+      const recipientData = await Promise.all(recipients.map(async (recipientId) => {
         const [userSnap, devicesSnap, settingsSnap] = await Promise.all([
           db.collection("users").doc(recipientId).get(),
           db.collection("users").doc(recipientId).collection("devices").get(),
           db.collection("user_settings").doc(recipientId).get(),
         ]);
-        if (!userSnap.exists) continue;
+        if (!userSnap.exists) return { tokens: [] as string[], sound: null as string | null };
         const user = userSnap.data() ?? {};
         const settings = settingsSnap.data() ?? {};
-        const muted = (Array.isArray(user.muted_for) && user.muted_for.includes(chatId)) ||
-          chat.participants_data?.[recipientId]?.is_muted === true;
-        if (muted || settings.message_notifications === false ||
-            (isGroup && settings.group_notifications === false) ||
-            (isChannel && settings.channel_notifications === false)) continue;
+        const participantData = chat.participants_data?.[recipientId] ?? {};
+        const mutedChats = asStringList(settings.muted_chats);
+        const mutedFor = asStringList(user.muted_for);
+        const muted = mutedChats.includes(chatId) || mutedFor.includes(chatId) || participantData.is_muted === true;
+        const enabled = settings.message_notifications !== false &&
+          settings.notifications_enabled !== false &&
+          !(isGroup && settings.group_notifications === false) &&
+          !(isChannel && settings.channel_notifications === false);
+        if (muted || !enabled) return { tokens: [] as string[], sound: null as string | null };
 
+        const readBy = asStringList(message.read_by);
+        const alreadyRead = readBy.includes(recipientId) ||
+          (!isGroup && !isChannel && message.is_read === true);
+        const messageAt = timestampMs(message.created_at);
+        const lastReadAt = timestampMs(participantData.last_read_at);
+        if (alreadyRead || (isChannel && messageAt > 0 && lastReadAt >= messageAt)) {
+          return { tokens: [] as string[], sound: null as string | null };
+        }
+
+        const tonesEnabled = settings.message_tones !== false &&
+          participantData.message_tones !== false;
+        const requestedSound = participantData.notification_sound ??
+          settings.message_sound ?? settings.notification_sound ?? "default";
+        const sound = !tonesEnabled || requestedSound === "none" || requestedSound === false
+          ? null
+          : (typeof requestedSound === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(requestedSound)
+              ? requestedSound
+              : "default");
+
+        const tokens: string[] = [];
         devicesSnap.forEach((device) => {
           const token = device.data().token;
-          if (typeof token === "string" && token.length > 20) tokens.push({ token, recipientId, deviceId: device.id });
+          if (typeof token === "string" && token.length > 20) tokens.push(token);
         });
         const legacyToken = user.fcm_token;
-        if (typeof legacyToken === "string" && legacyToken.length > 20) tokens.push({ token: legacyToken, recipientId });
+        if (typeof legacyToken === "string" && legacyToken.length > 20) tokens.push(legacyToken);
+        return { tokens: [...new Set(tokens)], sound };
+      }));
+
+      const soundGroups = new Map<string, string[]>();
+      for (const recipient of recipientData) {
+        const key = recipient.sound ?? "__silent__";
+        const list = soundGroups.get(key) ?? [];
+        list.push(...recipient.tokens);
+        soundGroups.set(key, list);
       }
 
-      const unique = [...new Map(tokens.map((entry) => [entry.token, entry])).values()];
-      if (!unique.length) {
-        await messageRef.update({ notification_status: "no_devices" });
-        return json(200, { ok: true, sent: 0, reason: "no_registered_devices" });
+      const uniqueGroups = [...soundGroups.entries()].map(([key, tokens]) => ({
+        sound: key === "__silent__" ? null : key,
+        tokens: [...new Set(tokens)],
+      })).filter((group) => group.tokens.length > 0);
+
+      if (!uniqueGroups.length) {
+        await messageRef!.update({
+          sent_to_fcm: true,
+          notification_status: "skipped_no_eligible_recipients",
+          notification_sent_at: FieldValue.serverTimestamp(),
+          notification_sent_count: 0,
+        });
+        return json(200, { ok: true, sent: 0, reason: "no_eligible_recipients" });
       }
 
       let sent = 0;
-      for (let i = 0; i < unique.length; i += 500) {
-        const owners = unique.slice(i, i + 500);
-        const result = await messaging.sendEachForMulticast({
-          tokens: owners.map((entry) => entry.token),
-          notification: { title, body: notificationBody },
-          data: {
-            kind: "message", chatId, messageId, senderId: uid, senderName, senderAvatar,
-            chatTitle: chatName, isGroup: String(isGroup), isChannel: String(isChannel),
-            body: notificationBody, ts: String(Date.now()),
-          },
-          android: { priority: "high", notification: { channelId: "luma_messages", sound: "default" } },
-          apns: { payload: { aps: { alert: { title, body: notificationBody }, sound: "default" } } },
-        });
-        sent += result.successCount;
-        const invalidCodes = new Set(["messaging/invalid-registration-token", "messaging/registration-token-not-registered"]);
-        const removals: Promise<unknown>[] = [];
-        result.responses.forEach((response, index) => {
-          if (!response.success && response.error && invalidCodes.has(response.error.code)) {
-            const owner = owners[index];
-            if (owner.deviceId) removals.push(
-              db.collection("users").doc(owner.recipientId).collection("devices").doc(owner.deviceId).delete().catch(() => undefined)
-            );
-            else removals.push(db.collection("users").doc(owner.recipientId).set({ fcm_token: FieldValue.delete() }, { merge: true }).catch(() => undefined));
+      const invalidCodes = new Set([
+        "messaging/invalid-registration-token",
+        "messaging/registration-token-not-registered",
+      ]);
+      for (const group of uniqueGroups) {
+        for (let i = 0; i < group.tokens.length; i += 500) {
+          const tokens = group.tokens.slice(i, i + 500);
+          const androidNotification: Record<string, unknown> = {
+            channelId: group.sound ? "luma_messages" : "luma_silent",
+          };
+          const aps: Record<string, unknown> = {
+            alert: { title, body: notificationBody },
+          };
+          if (group.sound) {
+            androidNotification.sound = group.sound;
+            aps.sound = group.sound === "default" ? "default" : group.sound;
           }
-        });
-        await Promise.all(removals);
+          const result = await messaging.sendEachForMulticast({
+            tokens,
+            notification: { title, body: notificationBody },
+            data: {
+              kind: "message",
+              chatId,
+              messageId,
+              senderId: uid,
+              senderName,
+              senderAvatar,
+              chatTitle: chatName,
+              isGroup: String(isGroup),
+              isChannel: String(isChannel),
+              body: notificationBody,
+              silent: String(!group.sound),
+              sound: group.sound ?? "",
+              ts: String(Date.now()),
+            },
+            android: {
+              priority: "high",
+              notification: androidNotification as { channelId: string; sound?: string },
+            },
+            apns: { payload: { aps } },
+          });
+          sent += result.successCount;
+          const removals: Promise<unknown>[] = [];
+          result.responses.forEach((response, index) => {
+            if (!response.success && response.error && invalidCodes.has(response.error.code)) {
+              const token = tokens[index];
+              removals.push(
+                db.collectionGroup("devices").where("token", "==", token).get()
+                  .then((snapshot) => Promise.all(snapshot.docs.map((doc) => doc.ref.delete())))
+                  .catch(() => undefined),
+              );
+            }
+          });
+          await Promise.all(removals);
+        }
       }
 
-      await messageRef.update({
-        sent_to_fcm: true, notification_status: "sent",
-        notification_sent_at: FieldValue.serverTimestamp(), notification_sent_count: sent,
+      await messageRef!.update({
+        sent_to_fcm: true,
+        notification_status: "sent",
+        notification_sent_at: FieldValue.serverTimestamp(),
+        notification_sent_count: sent,
       });
       return json(200, { ok: true, sent });
     } catch (error) {
-      await messageRef.update({ notification_status: "failed", notification_error: "fcm_send_failed" }).catch(() => undefined);
+      await messageRef!.update({
+        notification_status: "failed",
+        notification_error: "fcm_send_failed",
+      }).catch(() => undefined);
       console.error("FCM send failed", error);
       return json(502, { error: "Notification delivery failed" });
     }
