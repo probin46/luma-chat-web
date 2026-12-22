@@ -5,7 +5,7 @@ import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
 
-export default function AuthForm({ mode }: { mode: "login" | "register" }) {
+export default function AuthForm({ mode, redirectTo = "/chat" }: { mode: "login" | "register"; redirectTo?: string }) {
  const router=useRouter(); const [email,setEmail]=useState(""); const [password,setPassword]=useState("");
  const [name,setName]=useState(""); const [username,setUsername]=useState(""); const [error,setError]=useState(""); const [busy,setBusy]=useState(false);
  async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError("");
@@ -19,7 +19,8 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
    const profile=await getDoc(doc(db,"users",cred.user.uid));
    if(!profile.exists()) await setDoc(doc(db,"users",cred.user.uid),{id:cred.user.uid,email:cred.user.email,display_name:cred.user.displayName||"Luma user",username:(cred.user.email||"user").split("@")[0].toLowerCase(),created_at:serverTimestamp(),web_registered:true},{merge:true});
   }
-  router.replace("/chat"); router.refresh();
+  const safeTarget = redirectTo.startsWith("/") && !redirectTo.startsWith("//") ? redirectTo : "/chat";
+  router.replace(safeTarget); router.refresh();
  } catch(err){setError(err instanceof Error?err.message.replace("Firebase: ",""):"Could not authenticate");} finally{setBusy(false);}
  }
  return <form className="auth-form" onSubmit={submit}>
