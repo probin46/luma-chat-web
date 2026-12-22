@@ -65,3 +65,18 @@ export async function getPublicProfile(userId: string) {
     return null;
   }
 }
+
+export async function getPublicProfileByUsername(username: string) {
+  try {
+    const { db } = getAdmin();
+    const matches = await db.collection("users")
+      .where("username", "==", username.replace(/^@/, "").toLowerCase())
+      .limit(1)
+      .get();
+    if (matches.empty) return null;
+    return getPublicProfile(matches.docs[0].id);
+  } catch (error) {
+    console.error("Could not find Luma username", error);
+    return null;
+  }
+}
