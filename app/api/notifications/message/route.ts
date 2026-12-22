@@ -19,7 +19,7 @@ const timestampMs = (value: unknown): number => {
 };
 
 export async function POST(request: NextRequest) {
-  let messageRef: FirebaseFirestore.DocumentReference | undefined;
+  let messageRef: any;
   try {
     const authorization = request.headers.get("authorization") ?? "";
     const match = authorization.match(/^Bearer\\s+(.+)$/i);
