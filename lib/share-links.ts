@@ -7,13 +7,13 @@ export async function getInvitationPreview(code: string, expectedType: ShareChat
     const { db } = getAdmin();
     const matches = await db.collection("invitations")
       .where("code", "==", code)
-      .where("is_active", "==", true)
       .limit(1)
       .get();
     if (matches.empty) return null;
 
     const invitationDoc = matches.docs[0];
     const invitation = invitationDoc.data();
+    if (invitation.is_active !== true) return null;
     if (String(invitation.chat_type || "").toLowerCase() !== expectedType) return null;
 
     const expiry = invitation.expires_at?.toDate?.();
