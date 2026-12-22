@@ -112,18 +112,20 @@ export async function POST(request: NextRequest) {
           db.collection("users").doc(recipientId).collection("devices").get(),
           db.collection("user_settings").doc(recipientId).get(),
         ]);
-        if (!userSnap.exists) return { tokens: [] as string[], sound: null as string | null };
+        if (!userSnap.exists) return { tokens: [] as string[], sound: null as string | null, preview: true };
         const user = userSnap.data() ?? {};
         const settings = settingsSnap.data() ?? {};
         const participantData = chat.participants_data?.[recipientId] ?? {};
         const mutedChats = asStringList(settings.muted_chats);
         const mutedFor = asStringList(user.muted_for);
-        const muted = mutedChats.includes(chatId) || mutedFor.includes(chatId) || participantData.is_muted === true;
+        const chatMutedFor = asStringList(chat.muted_for);
+        const muted = mutedChats.includes(chatId) || mutedFor.includes(chatId) ||
+          chatMutedFor.includes(recipientId) || participantData.is_muted === true;
         const enabled = settings.message_notifications !== false &&
           settings.notifications_enabled !== false &&
           !(isGroup && settings.group_notifications === false) &&
           !(isChannel && settings.channel_notifications === false);
-        if (muted || !enabled) return { tokens: [] as string[], sound: null as string | null };
+        if (muted || !enabled) return { tokens: [] as string[], sound: null as string | null, preview: true };
 
         const readBy = asStringList(message.read_by);
         const alreadyRead = readBy.includes(recipientId) ||
@@ -131,7 +133,7 @@ export async function POST(request: NextRequest) {
         const messageAt = timestampMs(message.created_at);
         const lastReadAt = timestampMs(participantData.last_read_at);
         if (alreadyRead || (isChannel && messageAt > 0 && lastReadAt >= messageAt)) {
-          return { tokens: [] as string[], sound: null as string | null };
+          return { tokens: [] as string[], sound: null as string | null, preview: true };
         }
 
         const tonesEnabled = settings.message_tones !== false &&
@@ -151,21 +153,25 @@ export async function POST(request: NextRequest) {
         });
         const legacyToken = user.fcm_token;
         if (typeof legacyToken === "string" && legacyToken.length > 20) tokens.push(legacyToken);
-        return { tokens: [...new Set(tokens)], sound };
+        return { tokens: [...new Set(tokens)], sound, preview: settings.show_preview !== false };
       }));
 
       const soundGroups = new Map<string, string[]>();
       for (const recipient of recipientData) {
-        const key = recipient.sound ?? "__silent__";
+        const key = `${recipient.sound ?? "__silent__"}|${recipient.preview ? "preview" : "hidden"}`;
         const list = soundGroups.get(key) ?? [];
         list.push(...recipient.tokens);
         soundGroups.set(key, list);
       }
 
-      const uniqueGroups = [...soundGroups.entries()].map(([key, tokens]) => ({
-        sound: key === "__silent__" ? null : key,
-        tokens: [...new Set(tokens)],
-      })).filter((group) => group.tokens.length > 0);
+      const uniqueGroups = [...soundGroups.entries()].map(([key, tokens]) => {
+        const [soundKey, previewKey] = key.split("|");
+        return {
+          sound: soundKey === "__silent__" ? null : soundKey,
+          preview: previewKey !== "hidden",
+          tokens: [...new Set(tokens)],
+        };
+      }).filter((group) => group.tokens.length > 0);
 
       if (!uniqueGroups.length) {
         await markMessage({
@@ -185,11 +191,12 @@ export async function POST(request: NextRequest) {
       for (const group of uniqueGroups) {
         for (let i = 0; i < group.tokens.length; i += 500) {
           const tokens = group.tokens.slice(i, i + 500);
+          const deliveryBody = group.preview ? notificationBody : "New message";
           const androidNotification: Record<string, unknown> = {
             channelId: group.sound ? "luma_messages" : "luma_silent",
           };
           const aps: Record<string, unknown> = {
-            alert: { title, body: notificationBody },
+            alert: { title, body: deliveryBody },
           };
           if (group.sound) {
             androidNotification.sound = group.sound;
@@ -197,7 +204,7 @@ export async function POST(request: NextRequest) {
           }
           const result = await messaging.sendEachForMulticast({
             tokens,
-            notification: { title, body: notificationBody },
+            notification: { title, body: deliveryBody },
             data: {
               kind: "message",
               chatId,
@@ -208,7 +215,7 @@ export async function POST(request: NextRequest) {
               chatTitle: chatName,
               isGroup: String(isGroup),
               isChannel: String(isChannel),
-              body: notificationBody,
+              body: deliveryBody,
               silent: String(!group.sound),
               sound: group.sound ?? "",
               ts: String(Date.now()),
