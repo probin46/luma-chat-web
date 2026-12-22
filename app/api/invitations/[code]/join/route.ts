@@ -23,6 +23,23 @@ export async function POST(
     const { auth, db, FieldValue, Timestamp } = getAdmin();
     const decoded = await auth.verifyIdToken(match[1], true);
     const uid = decoded.uid;
+
+    const rateRef = db.collection("api_rate_limits").doc("invite_join_" + uid);
+    const allowed = await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(rateRef);
+      const now = Date.now();
+      const data = snapshot.data() ?? {};
+      const windowStart = Number(data.window_start ?? 0);
+      const count = windowStart > now - 60_000 ? Number(data.count ?? 0) : 0;
+      if (count >= 20) return false;
+      transaction.set(rateRef, {
+        window_start: count === 0 ? now : windowStart,
+        count: count + 1,
+        updated_at: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return true;
+    });
+    if (!allowed) return reply(429, { error: "Too many invitation attempts. Please wait and try again." });
     const invitationQuery = await db.collection("invitations").where("code", "==", code).limit(1).get();
     if (invitationQuery.empty) return reply(404, { error: "Invitation not found or expired" });
 
