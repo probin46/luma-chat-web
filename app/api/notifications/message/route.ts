@@ -107,14 +107,19 @@ export async function POST(request: NextRequest) {
       const notificationBody = isGroup ? senderName + ": " + preview : preview;
 
       const recipientData = await Promise.all(recipients.map(async (recipientId) => {
-        const [userSnap, devicesSnap, settingsSnap] = await Promise.all([
+        const [userSnap, devicesSnap, settingsSnap, latestMessageSnap] = await Promise.all([
           db.collection("users").doc(recipientId).get(),
           db.collection("users").doc(recipientId).collection("devices").get(),
           db.collection("user_settings").doc(recipientId).get(),
+          // Re-read immediately before deciding whether this recipient still needs a push.
+          messageRef.get(),
         ]);
-        if (!userSnap.exists) return { tokens: [] as string[], sound: null as string | null, preview: true };
+        if (!userSnap.exists || !latestMessageSnap.exists) {
+          return { tokens: [] as string[], sound: null as string | null, preview: true };
+        }
         const user = userSnap.data() ?? {};
         const settings = settingsSnap.data() ?? {};
+        const latestMessage = latestMessageSnap.data() ?? {};
         const participantData = chat.participants_data?.[recipientId] ?? {};
         const mutedChats = asStringList(settings.muted_chats);
         const mutedFor = asStringList(user.muted_for);
@@ -127,12 +132,11 @@ export async function POST(request: NextRequest) {
           !(isChannel && settings.channel_notifications === false);
         if (muted || !enabled) return { tokens: [] as string[], sound: null as string | null, preview: true };
 
-        const readBy = asStringList(message.read_by);
-        const alreadyRead = readBy.includes(recipientId) ||
-          (!isGroup && !isChannel && message.is_read === true);
-        const messageAt = timestampMs(message.created_at);
+        const readBy = asStringList(latestMessage.read_by);
+        const alreadyRead = readBy.includes(recipientId) || latestMessage.is_read === true;
+        const messageAt = timestampMs(latestMessage.created_at);
         const lastReadAt = timestampMs(participantData.last_read_at);
-        if (alreadyRead || (isChannel && messageAt > 0 && lastReadAt >= messageAt)) {
+        if (alreadyRead || (messageAt > 0 && lastReadAt >= messageAt)) {
           return { tokens: [] as string[], sound: null as string | null, preview: true };
         }
 
