@@ -208,7 +208,10 @@ export async function POST(request: NextRequest) {
           }
           const result = await messaging.sendEachForMulticast({
             tokens,
-            notification: { title, body: deliveryBody },
+            // Data-only delivery is intentional: the app checks the live read receipt
+            // before creating its local notification. A notification payload would be
+            // auto-displayed by Android/iOS in the background and could duplicate or
+            // show after the conversation has already been read.
             data: {
               kind: "message",
               chatId,
@@ -226,9 +229,11 @@ export async function POST(request: NextRequest) {
             },
             android: {
               priority: "high",
-              notification: androidNotification as { channelId: string; sound?: string },
             },
-            apns: { payload: { aps } },
+            apns: {
+              headers: { "apns-push-type": "background", "apns-priority": "5" },
+              payload: { aps: { "content-available": 1 } },
+            },
           });
           sent += result.successCount;
           const removals: Promise<unknown>[] = [];
