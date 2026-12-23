@@ -196,16 +196,6 @@ export async function POST(request: NextRequest) {
         for (let i = 0; i < group.tokens.length; i += 500) {
           const tokens = group.tokens.slice(i, i + 500);
           const deliveryBody = group.preview ? notificationBody : "New message";
-          const androidNotification: Record<string, unknown> = {
-            channelId: group.sound ? "luma_messages" : "luma_silent",
-          };
-          const aps: Record<string, unknown> = {
-            alert: { title, body: deliveryBody },
-          };
-          if (group.sound) {
-            androidNotification.sound = group.sound;
-            aps.sound = group.sound === "default" ? "default" : group.sound;
-          }
           const result = await messaging.sendEachForMulticast({
             tokens,
             // Data-only delivery is intentional: the app checks the live read receipt
