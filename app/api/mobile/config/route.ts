@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
     };
     const broadcasts = broadcastsSnap.docs
       .filter(active)
-      .map((doc) => ({ id: doc.id, ...serialise(doc.data() ?? {}) as Record<string, unknown> }))
+      .map((doc): Record<string, unknown> => Object.assign({ id: doc.id }, serialise(doc.data() ?? {}) as Record<string, unknown>))
       .filter((item) => item.audience == null || item.audience === "all")
       .sort((a, b) => String(b.published_at ?? b.created_at ?? "")
         .localeCompare(String(a.published_at ?? a.created_at ?? "")));
