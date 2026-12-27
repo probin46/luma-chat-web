@@ -20,6 +20,7 @@ const allowedFeatures = new Set([
   "ai_chat_summaries",
   "smart_replies",
   "ai_wallpaper_creator",
+  "advanced_search",
   "voice_transcription",
 ]);
 
