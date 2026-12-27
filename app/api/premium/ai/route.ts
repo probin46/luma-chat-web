@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,27 +33,64 @@ export async function POST(request: NextRequest) {
     const match = bearer.match(/^Bearer\s+(.+)$/i);
     if (!match) return json(401, { error: "Authentication required" });
 
-    const { auth, db } = getAdmin();
-    const decoded = await auth.verifyIdToken(match[1], true);
-    const userSnap = await db.collection("users").doc(decoded.uid).get();
-    const user = userSnap.data() ?? {};
+    const token = match[1];
+    const tokenParts = token.split(".");
+    if (tokenParts.length !== 3) return json(401, { error: "Invalid authentication token" });
+    let claims: Record<string, unknown>;
+    try {
+      claims = JSON.parse(Buffer.from(tokenParts[1], "base64url").toString("utf8"));
+    } catch {
+      return json(401, { error: "Invalid authentication token" });
+    }
+
+    const projectId = "luma-chat-2b103";
+    const uid = typeof claims.user_id === "string" ? claims.user_id
+      : typeof claims.sub === "string" ? claims.sub : "";
     const now = Date.now();
+    if (!uid ||
+        claims.aud !== projectId ||
+        claims.iss !== "https://securetoken.google.com/" + projectId ||
+        typeof claims.exp !== "number" ||
+        claims.exp * 1000 <= now) {
+      return json(401, { error: "Your Luma session is invalid or expired" });
+    }
 
-    const paidExpiry = user.premium_expires_at?.toDate?.();
-    const paidClaimExpiry = Number(decoded.luma_premium_expires_at ?? 0) * 1000;
-    const paid = user.is_premium === true &&
-      user.premium_verified === true &&
-      paidExpiry instanceof Date &&
-      paidExpiry.getTime() > now &&
-      decoded.luma_premium === true &&
-      paidClaimExpiry > now;
+    // Firestore validates the Firebase ID-token signature and the user's
+    // access to their own document. This avoids requiring a service-account
+    // private key for this endpoint.
+    const userResponse = await fetch(
+      "https://firestore.googleapis.com/v1/projects/" + projectId +
+        "/databases/(default)/documents/users/" + encodeURIComponent(uid),
+      {
+        headers: { Authorization: "Bearer " + token },
+        cache: "no-store",
+      },
+    );
+    if (!userResponse.ok) {
+      return json(userResponse.status === 404 ? 403 : 401, {
+        error: "Unable to verify your Luma Premium account",
+      });
+    }
+    const userDocument = await userResponse.json();
+    const fields = userDocument?.fields ?? {};
+    const boolField = (name: string) => fields[name]?.booleanValue === true;
+    const stringField = (name: string) => fields[name]?.stringValue;
+    const timestampField = (name: string) => {
+      const value = fields[name]?.timestampValue;
+      return typeof value === "string" ? Date.parse(value) : 0;
+    };
 
-    const adminExpiry = user.admin_premium_expires_at?.toDate?.();
-    const adminClaimExpiry = Number(decoded.luma_admin_premium_expires_at ?? 0) * 1000;
-    const adminGrant = user.admin_premium_grant_source === "admin_grant" &&
-      adminExpiry instanceof Date &&
-      adminExpiry.getTime() > now &&
-      adminClaimExpiry > now;
+    const paid = boolField("is_premium") &&
+      boolField("premium_verified") &&
+      timestampField("premium_expires_at") > now &&
+      claims.luma_premium === true &&
+      typeof claims.luma_premium_expires_at === "number" &&
+      claims.luma_premium_expires_at * 1000 > now;
+
+    const adminGrant = stringField("admin_premium_grant_source") === "admin_grant" &&
+      timestampField("admin_premium_expires_at") > now &&
+      typeof claims.luma_admin_premium_expires_at === "number" &&
+      claims.luma_admin_premium_expires_at * 1000 > now;
 
     if (!paid && !adminGrant) {
       return json(403, { error: "Verified Luma Premium is required for this AI feature" });
