@@ -51,7 +51,8 @@ export async function GET(request: NextRequest) {
         .localeCompare(String(a.published_at ?? a.created_at ?? "")));
     const officialStatuses = statusesSnap.docs
       .filter(active)
-      .map((doc) => ({ id: doc.id, ...serialise(doc.data() ?? {}) as Record<string, unknown> }))
+      .map((doc): Record<string, unknown> =>
+        Object.assign({ id: doc.id }, serialise(doc.data() ?? {}) as Record<string, unknown>))
       .sort((a, b) => String(b.published_at ?? b.created_at ?? "")
         .localeCompare(String(a.published_at ?? a.created_at ?? "")));
 
