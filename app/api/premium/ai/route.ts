@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
     if (feature === "voice_transcription") {
       const audioBase64 = typeof body?.audioBase64 === "string" ? body.audioBase64 : "";
       const mimeType = typeof body?.mimeType === "string" ? body.mimeType : "audio/mp4";
-      if (!audioBase64 || audioBase64.length > 28_000_000) {
+      if (!audioBase64 || audioBase64.length > 4_000_000) {
         return json(400, { error: "Audio is missing or exceeds the transcription limit" });
       }
       parts = [
