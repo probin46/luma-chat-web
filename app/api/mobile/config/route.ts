@@ -43,18 +43,23 @@ export async function GET(request: NextRequest) {
       const expiry = data.expires_at;
       return !expiry || typeof expiry.toMillis !== "function" || expiry.toMillis() > now;
     };
-    const broadcasts = broadcastsSnap.docs
+    const broadcasts: Array<Record<string, unknown>> = broadcastsSnap.docs
       .filter(active)
-      .map((doc): Record<string, unknown> => Object.assign({ id: doc.id }, serialise(doc.data() ?? {}) as Record<string, unknown>))
+      .map((doc): Record<string, unknown> => ({
+        id: doc.id,
+        ...(serialise(doc.data() ?? {}) as Record<string, unknown>),
+      }))
       .filter((item) => item.audience == null || item.audience === "all")
-      .sort((a, b) => String(b.published_at ?? b.created_at ?? "")
-        .localeCompare(String(a.published_at ?? a.created_at ?? "")));
-    const officialStatuses = statusesSnap.docs
+      .sort((a, b) => String(b["published_at"] ?? b["created_at"] ?? "")
+        .localeCompare(String(a["published_at"] ?? a["created_at"] ?? "")));
+    const officialStatuses: Array<Record<string, unknown>> = statusesSnap.docs
       .filter(active)
-      .map((doc): Record<string, unknown> =>
-        Object.assign({ id: doc.id }, serialise(doc.data() ?? {}) as Record<string, unknown>))
-      .sort((a, b) => String(b.published_at ?? b.created_at ?? "")
-        .localeCompare(String(a.published_at ?? a.created_at ?? "")));
+      .map((doc): Record<string, unknown> => ({
+        id: doc.id,
+        ...(serialise(doc.data() ?? {}) as Record<string, unknown>),
+      }))
+      .sort((a, b) => String(b["published_at"] ?? b["created_at"] ?? "")
+        .localeCompare(String(a["published_at"] ?? a["created_at"] ?? "")));
 
     return json(200, {
       ok: true,
