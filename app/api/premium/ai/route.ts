@@ -155,7 +155,13 @@ export async function POST(request: NextRequest) {
         const audioBytes = new Uint8Array(await audioResponse.arrayBuffer());
         if (audioBytes.length > 20_000_000) return json(413, { error: "Voice messages must be 20MB or smaller to transcribe." });
         data = Buffer.from(audioBytes).toString("base64");
-        mimeType = audioResponse.headers.get("content-type")?.split(";")[0] || mimeType;
+        const responseMime = audioResponse.headers.get("content-type")?.split(";")[0] || "";
+        const extension = parsed.pathname.toLowerCase().split(".").pop() || "";
+        mimeType = responseMime.startsWith("audio/") ? responseMime
+          : extension === "mp3" ? "audio/mpeg"
+          : extension === "wav" ? "audio/wav"
+          : extension === "ogg" ? "audio/ogg"
+          : "audio/mp4";
       }
       if (!data || data.length > 27_000_000) return json(400, { error: "Audio is missing or exceeds the 20MB transcription limit." });
       parts = [
