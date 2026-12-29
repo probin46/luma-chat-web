@@ -104,16 +104,63 @@ export async function POST(request: NextRequest) {
     if (!apiKey) return json(503, { error: "Luma AI is not configured" });
 
     const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    if (feature === "ai_wallpaper_creator") {
+      const description = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+      if (!description || description.length > 1200) return json(400, { error: "Describe the wallpaper in 1,200 characters or less." });
+      const imageModel = process.env.GEMINI_IMAGE_MODEL || "gemini-2.0-flash-preview-image-generation";
+      const imageResponse = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(imageModel) +
+          ":generateContent?key=" + encodeURIComponent(apiKey),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text:
+              "Create a polished, seamless, portrait smartphone chat wallpaper. No text, letters, logos, people, UI, borders or watermarks. Keep the centre calm and low-contrast so chat bubbles remain readable. Visual direction: " + description
+            }] }],
+            generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+          }),
+          cache: "no-store",
+        },
+      );
+      const imagePayload = await imageResponse.json().catch(() => ({}));
+      if (!imageResponse.ok) {
+        const message = typeof imagePayload?.error?.message === "string" ? imagePayload.error.message : "Wallpaper image generation failed";
+        return json(imageResponse.status === 429 ? 429 : 502, { error: message });
+      }
+      const responseParts = imagePayload?.candidates?.[0]?.content?.parts;
+      const imagePart = Array.isArray(responseParts) ? responseParts.find((part: any) =>
+        typeof part?.inlineData?.data === "string" || typeof part?.inline_data?.data === "string") : undefined;
+      const imageBase64 = imagePart?.inlineData?.data ?? imagePart?.inline_data?.data;
+      const mimeType = imagePart?.inlineData?.mimeType ?? imagePart?.inline_data?.mime_type ?? "image/png";
+      if (typeof imageBase64 !== "string" || imageBase64.length > 12_000_000) return json(502, { error: "Luma AI did not return a usable wallpaper image." });
+      return json(200, { imageBase64, mimeType });
+    }
+
     let parts: Array<Record<string, unknown>>;
     if (feature === "voice_transcription") {
+      const audioUrl = typeof body?.audioUrl === "string" ? body.audioUrl : "";
       const audioBase64 = typeof body?.audioBase64 === "string" ? body.audioBase64 : "";
-      const mimeType = typeof body?.mimeType === "string" ? body.mimeType : "audio/mp4";
-      if (!audioBase64 || audioBase64.length > 4_000_000) {
-        return json(400, { error: "Audio is missing or exceeds the transcription limit" });
+      let data = audioBase64;
+      let mimeType = typeof body?.mimeType === "string" ? body.mimeType : "audio/mp4";
+      if (audioUrl) {
+        let parsed: URL;
+        try { parsed = new URL(audioUrl); } catch { return json(400, { error: "Invalid audio URL." }); }
+        const allowedHosts = new Set(["firebasestorage.googleapis.com", "storage.googleapis.com"]);
+        if (parsed.protocol !== "https:" || !allowedHosts.has(parsed.hostname)) return json(400, { error: "Audio must be stored in Luma's secure media storage." });
+        const audioResponse = await fetch(parsed, { cache: "no-store", signal: AbortSignal.timeout(25000) });
+        if (!audioResponse.ok) return json(400, { error: "Could not retrieve this voice message." });
+        const declaredLength = Number(audioResponse.headers.get("content-length") || 0);
+        if (declaredLength > 20_000_000) return json(413, { error: "Voice messages must be 20MB or smaller to transcribe." });
+        const audioBytes = new Uint8Array(await audioResponse.arrayBuffer());
+        if (audioBytes.length > 20_000_000) return json(413, { error: "Voice messages must be 20MB or smaller to transcribe." });
+        data = Buffer.from(audioBytes).toString("base64");
+        mimeType = audioResponse.headers.get("content-type")?.split(";")[0] || mimeType;
       }
+      if (!data || data.length > 27_000_000) return json(400, { error: "Audio is missing or exceeds the 20MB transcription limit." });
       parts = [
         { text: "Transcribe the spoken words in this audio exactly. Return only the transcript. If no speech is present, say that no speech was detected." },
-        { inline_data: { mime_type: mimeType, data: audioBase64 } },
+        { inline_data: { mime_type: mimeType, data } },
       ];
     } else {
       const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
