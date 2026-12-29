@@ -146,7 +146,7 @@ export async function POST(request: NextRequest) {
       if (audioUrl) {
         let parsed: URL;
         try { parsed = new URL(audioUrl); } catch { return json(400, { error: "Invalid audio URL." }); }
-        const allowedHosts = new Set(["firebasestorage.googleapis.com", "storage.googleapis.com"]);
+        const allowedHosts = new Set(["firebasestorage.googleapis.com", "storage.googleapis.com", "res.cloudinary.com"]);
         if (parsed.protocol !== "https:" || !allowedHosts.has(parsed.hostname)) return json(400, { error: "Audio must be stored in Luma's secure media storage." });
         const audioResponse = await fetch(parsed, { cache: "no-store", signal: AbortSignal.timeout(25000) });
         if (!audioResponse.ok) return json(400, { error: "Could not retrieve this voice message." });
