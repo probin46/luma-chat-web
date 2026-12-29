@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [premium-ai-entitlement-api]
+    branches: [main, premium-ai-entitlement-api]
 
 permissions:
   contents: read
