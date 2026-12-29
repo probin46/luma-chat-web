@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
     if (feature === "ai_wallpaper_creator") {
       const description = typeof body?.prompt === "string" ? body.prompt.trim() : "";
       if (!description || description.length > 1200) return json(400, { error: "Describe the wallpaper in 1,200 characters or less." });
-      const imageModel = process.env.GEMINI_IMAGE_MODEL || "gemini-2.0-flash-preview-image-generation";
+      const imageModel = process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image";
       const imageResponse = await fetch(
         "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(imageModel) +
           ":generateContent?key=" + encodeURIComponent(apiKey),
