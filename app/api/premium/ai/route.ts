@@ -92,13 +92,16 @@ export async function POST(request: NextRequest) {
       typeof claims.luma_admin_premium_expires_at === "number" &&
       claims.luma_admin_premium_expires_at * 1000 > now;
 
-    if (!paid && !adminGrant) {
-      return json(403, { error: "Verified Luma Premium is required for this AI feature" });
-    }
-
     const body = await request.json().catch(() => null);
     const feature = typeof body?.feature === "string" ? body.feature : "";
-    if (!allowedFeatures.has(feature)) return json(400, { error: "Unsupported Premium AI feature" });
+    if (!allowedFeatures.has(feature)) return json(400, { error: "Unsupported AI feature" });
+
+    // These everyday AI tools are free for every signed-in Luma user.
+    // All other features in this endpoint continue to require verified Premium.
+    const freeFeatures = new Set(["ai_assistant", "message_translation", "voice_transcription"]);
+    if (!freeFeatures.has(feature) && !paid && !adminGrant) {
+      return json(403, { error: "Verified Luma Premium is required for this AI feature" });
+    }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return json(503, { error: "Luma AI is not configured" });
